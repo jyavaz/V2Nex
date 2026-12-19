@@ -1,4 +1,5 @@
-# woxpn build pipeline, revision 2
+# woxpn build pipeline, revision 3
+# Security: pinned action versions, signed + checksummed releases, R8 mapping kept as a build artifact.
 name: Build APK
 on:
   workflow_dispatch:
@@ -6,13 +7,17 @@ on:
     paths: [woxpn.zip, .github/workflows/build.yml]
 permissions:
   contents: write
+concurrency:
+  group: build-apk
+  cancel-in-progress: false
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     env:
       GOTOOLCHAIN: auto
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.2.2
       - name: Unzip source
         run: if [ -f woxpn.zip ]; then unzip -o woxpn.zip -x '.github/*'; fi
       - name: Load signing key
@@ -20,8 +25,20 @@ jobs:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
           test -n "$KEYSTORE_B64" || { echo "::error::Secret KEYSTORE_B64 is missing"; exit 1; }
+          umask 077
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/woxpn.p12"
-      - uses: actions/setup-java@v4
+      - name: Prepare checksum-signing key
+        env:
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          # Used only to sign SHA256SUMS for people who verify downloads by hand.
+          umask 077
+          KS="$RUNNER_TEMP/woxpn.p12"
+          p12() { openssl pkcs12 -in "$KS" -passin env:KS_PASS "$@" 2>/dev/null || openssl pkcs12 -legacy -in "$KS" -passin env:KS_PASS "$@"; }
+          p12 -nodes -nocerts -out "$RUNNER_TEMP/sign.pem"
+          p12 -nokeys -clcerts -out "$RUNNER_TEMP/sign-cert.pem"
+          openssl x509 -in "$RUNNER_TEMP/sign-cert.pem" -pubkey -noout > "$RUNNER_TEMP/sign-pub.pem"
+      - uses: actions/setup-java@v4.7.0
         with:
           distribution: temurin
           java-version: 17
@@ -30,7 +47,7 @@ jobs:
           git clone https://github.com/2dust/AndroidLibXrayLite.git "$RUNNER_TEMP/core"
           git -C "$RUNNER_TEMP/core" checkout 2588aa7d8eb8
           git clone --depth 1 --branch v1.14.9 https://github.com/SagerNet/sing-box.git "$RUNNER_TEMP/singbox"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v5.3.0
         with:
           go-version-file: ${{ runner.temp }}/core/go.mod
           cache: false
@@ -40,11 +57,18 @@ jobs:
           mkdir -p app/libs
           OUT="$PWD/app/libs/libv2ray.aar"
           cd "$RUNNER_TEMP/core"
-          go install golang.org/x/mobile/cmd/gomobile@latest
-          go install golang.org/x/mobile/cmd/gobind@latest
+          # gomobile is pinned to the x/mobile version the core's own go.mod requires (never @latest).
+          MOBILE_VER="$(go list -m -f '{{.Version}}' golang.org/x/mobile 2>/dev/null || true)"
+          if [ -z "$MOBILE_VER" ]; then
+            echo "::warning::golang.org/x/mobile is not required by the core's go.mod; falling back to latest"
+            MOBILE_VER=latest
+          fi
+          echo "gomobile version: $MOBILE_VER"
+          go install "golang.org/x/mobile/cmd/gomobile@$MOBILE_VER"
+          go install "golang.org/x/mobile/cmd/gobind@$MOBILE_VER"
           gomobile init
           go mod tidy
-          go get golang.org/x/mobile/bind
+          go get "golang.org/x/mobile/bind@$MOBILE_VER"
           gomobile bind -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' -o "$OUT" ./
       - name: Build sing-box core
         run: |
@@ -62,17 +86,50 @@ jobs:
           build armeabi-v7a arm armv7a-linux-androideabi24
           build x86_64 amd64 x86_64-linux-android24
           build x86 386 i686-linux-android24
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4.3.0
         with:
           gradle-version: '8.9'
       - name: Build APK
         env:
           KEYSTORE_FILE: ${{ runner.temp }}/woxpn.p12
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: gradle assembleRelease
+        run: gradle assembleRelease --stacktrace
+      - name: Verify, checksum and sign
+        run: |
+          cd app/build/outputs/apk/release
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          for f in *.apk; do "$APKSIGNER" verify "$f" || { echo "::error::$f has an invalid signature"; exit 1; }; done
+          CERT="$("$APKSIGNER" verify --print-certs app-universal-release.apk | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')"
+          test -n "$CERT" || { echo "::error::could not read the signing certificate"; exit 1; }
+          sha256sum *.apk > SHA256SUMS
+          openssl dgst -sha256 -sign "$RUNNER_TEMP/sign.pem" -out SHA256SUMS.sig SHA256SUMS
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/sign-pub.pem" -signature SHA256SUMS.sig SHA256SUMS
+          {
+            echo "نسخه جدید woxpn"
+            echo
+            echo "اثر انگشت گواهی امضا (SHA-256):"
+            echo "\`$CERT\`"
+            echo
+            echo "چک‌سام فایل‌ها (SHA256SUMS، امضاشده در SHA256SUMS.sig):"
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } > "$RUNNER_TEMP/notes.md"
+      - name: Keep R8 mapping
+        if: always()
+        uses: actions/upload-artifact@v4.6.0
+        with:
+          name: r8-mapping
+          path: app/build/outputs/mapping/release/
+          if-no-files-found: ignore
+          retention-days: 90
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$((10 + GITHUB_RUN_NUMBER))" app/build/outputs/apk/release/*.apk \
-            --title "woxpn 1.$((10 + GITHUB_RUN_NUMBER))" --notes "نسخه جدید woxpn"
+          D=app/build/outputs/apk/release
+          gh release create "v$((10 + GITHUB_RUN_NUMBER))" "$D"/*.apk "$D/SHA256SUMS" "$D/SHA256SUMS.sig" \
+            --title "woxpn 1.$((10 + GITHUB_RUN_NUMBER))" --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Remove key material
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/woxpn.p12 "$RUNNER_TEMP"/sign.pem
