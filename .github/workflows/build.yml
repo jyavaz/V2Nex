@@ -1,5 +1,6 @@
 # woxpn build pipeline, revision 3
 # Security: pinned action versions, signed + checksummed releases, R8 mapping kept as a build artifact.
+# The signing key is decrypted only right before the Gradle build, after all third-party cores are compiled.
 name: Build APK
 on:
   workflow_dispatch:
@@ -20,24 +21,6 @@ jobs:
       - uses: actions/checkout@v4.2.2
       - name: Unzip source
         run: if [ -f woxpn.zip ]; then unzip -o woxpn.zip -x '.github/*'; fi
-      - name: Load signing key
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-        run: |
-          test -n "$KEYSTORE_B64" || { echo "::error::Secret KEYSTORE_B64 is missing"; exit 1; }
-          umask 077
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/woxpn.p12"
-      - name: Prepare checksum-signing key
-        env:
-          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: |
-          # Used only to sign SHA256SUMS for people who verify downloads by hand.
-          umask 077
-          KS="$RUNNER_TEMP/woxpn.p12"
-          p12() { openssl pkcs12 -in "$KS" -passin env:KS_PASS "$@" 2>/dev/null || openssl pkcs12 -legacy -in "$KS" -passin env:KS_PASS "$@"; }
-          p12 -nodes -nocerts -out "$RUNNER_TEMP/sign.pem"
-          p12 -nokeys -clcerts -out "$RUNNER_TEMP/sign-cert.pem"
-          openssl x509 -in "$RUNNER_TEMP/sign-cert.pem" -pubkey -noout > "$RUNNER_TEMP/sign-pub.pem"
       - uses: actions/setup-java@v4.7.0
         with:
           distribution: temurin
@@ -47,6 +30,10 @@ jobs:
           git clone https://github.com/2dust/AndroidLibXrayLite.git "$RUNNER_TEMP/core"
           git -C "$RUNNER_TEMP/core" checkout 2588aa7d8eb8
           git clone --depth 1 --branch v1.14.9 https://github.com/SagerNet/sing-box.git "$RUNNER_TEMP/singbox"
+          # Show which Xray version the pinned core commit builds in (in the log and on the run summary page).
+          XRAY_VER=$(grep -E 'xtls/xray-core' "$RUNNER_TEMP/core/go.mod" | head -1 | awk '{print $1, $2}' || true)
+          echo "Xray core: $XRAY_VER"
+          echo "Xray core: $XRAY_VER (AndroidLibXrayLite 2588aa7d8eb8), sing-box v1.14.9" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-go@v5.3.0
         with:
           go-version-file: ${{ runner.temp }}/core/go.mod
@@ -69,7 +56,32 @@ jobs:
           gomobile init
           go mod tidy
           go get "golang.org/x/mobile/bind@$MOBILE_VER"
-          gomobile bind -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' -o "$OUT" ./
+          gomobile bind -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384' -o "$OUT" ./
+      - name: Check transport configs against the Xray core
+        # Informational: shows on the run summary which transports this Xray version accepts (ws is the known-good control).
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/core"
+          mkdir -p "$RUNNER_TEMP/cfg"
+          mk() {
+            printf '{"inbounds":[{"port":10808,"listen":"127.0.0.1","protocol":"socks"}],"outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"example.com","port":443,"users":[{"id":"c8b96670-b36e-4b74-9e60-aa19282b7607","encryption":"none"}]}]},"streamSettings":%s}]}' "$2" > "$RUNNER_TEMP/cfg/$1.json"
+          }
+          mk ws '{"method":"ws","wsSettings":{"path":"/"}}'
+          mk kcp '{"method":"kcp","network":"kcp","kcpSettings":{"header":{"type":"none"},"seed":"abc"}}'
+          mk h2 '{"method":"h2","network":"h2","security":"tls","tlsSettings":{"serverName":"example.com"},"httpSettings":{"host":["example.com"],"path":"/"}}'
+          mk quic '{"method":"quic","network":"quic","quicSettings":{"security":"none","key":"","header":{"type":"none"}}}'
+          mk rawhttp '{"method":"raw","rawSettings":{"header":{"type":"http","request":{"path":["/"],"headers":{"Host":["example.com"]}}}},"tcpSettings":{"header":{"type":"http","request":{"path":["/"],"headers":{"Host":["example.com"]}}}}}'
+          go build -o "$RUNNER_TEMP/xray-test" github.com/xtls/xray-core/main
+          echo "### Transport check (xray run -test)" >> "$GITHUB_STEP_SUMMARY"
+          for f in "$RUNNER_TEMP"/cfg/*.json; do
+            n=$(basename "$f" .json)
+            if "$RUNNER_TEMP/xray-test" run -test -c "$f" > "$RUNNER_TEMP/$n.log" 2>&1; then
+              echo "- $n: OK" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- $n: FAILED - $(tail -n 3 "$RUNNER_TEMP/$n.log" | tr '\n' ' ')" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
       - name: Build sing-box core
         run: |
           OUT="$PWD/app/src/main/jniLibs"
@@ -89,11 +101,42 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4.3.0
         with:
           gradle-version: '8.9'
+      - name: Load signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "::error::Secret KEYSTORE_B64 is missing"; exit 1; }
+          umask 077
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/woxpn.p12"
+      - name: Prepare checksum-signing key
+        env:
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          # Used only to sign SHA256SUMS for people who verify downloads by hand.
+          umask 077
+          KS="$RUNNER_TEMP/woxpn.p12"
+          p12() { openssl pkcs12 -in "$KS" -passin env:KS_PASS "$@" 2>/dev/null || openssl pkcs12 -legacy -in "$KS" -passin env:KS_PASS "$@"; }
+          p12 -nodes -nocerts -out "$RUNNER_TEMP/sign.pem"
+          p12 -nokeys -clcerts -out "$RUNNER_TEMP/sign-cert.pem"
+          openssl x509 -in "$RUNNER_TEMP/sign-cert.pem" -pubkey -noout > "$RUNNER_TEMP/sign-pub.pem"
+      - name: Find the AmneziaWG library
+        # Optional: when the library cannot be found (or fails to build below) the APK is built without it.
+        run: |
+          AWG_VERSION="$(curl -fsSL --retry 3 https://repo1.maven.org/maven2/org/amnezia/awg/tunnel/maven-metadata.xml 2>/dev/null | sed -n 's:.*<release>\(.*\)</release>.*:\1:p' | head -1 || true)"
+          echo "AWG_VERSION=$AWG_VERSION" >> "$GITHUB_ENV"
+          echo "AmneziaWG library: ${AWG_VERSION:-not found}"
       - name: Build APK
         env:
           KEYSTORE_FILE: ${{ runner.temp }}/woxpn.p12
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: gradle assembleRelease --stacktrace
+        run: |
+          if [ -n "$AWG_VERSION" ] && gradle assembleRelease --stacktrace -PawgVersion="$AWG_VERSION"; then
+            echo "AmneziaWG: included ($AWG_VERSION)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            [ -n "$AWG_VERSION" ] && echo "::warning::Build with AmneziaWG failed; building without it"
+            echo "AmneziaWG: NOT included in this build" >> "$GITHUB_STEP_SUMMARY"
+            gradle assembleRelease --stacktrace
+          fi
       - name: Verify, checksum and sign
         run: |
           cd app/build/outputs/apk/release
