@@ -4,6 +4,17 @@
 
 > English: V2Nex is an Android VPN client that supports VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard and OpenVPN, with subscription support and in-app updates.
 
+## درباره
+
+اسم **V2Nex** از **Nexus** (نقطه‌ی اتصال) گرفته شده. V2Nex یک کلاینت VPN **چندهسته‌ای** برای اندروید است:
+
+| هسته | کاربرد |
+| --- | --- |
+| **Xray** | VLESS، VMess، Trojan، Shadowsocks و ... |
+| **sing-box** | Hysteria، Hysteria2، TUIC، AnyTLS، SSH، OpenVPN و ... |
+| **WireGuard** | فایل‌ها و کانفیگ‌های WireGuard |
+| **AmneziaWG** | کانفیگ‌های AmneziaWG |
+
 ## قابلیت‌ها
 
 - **پروتکل‌ها:** VLESS، VMess، Trojan، Shadowsocks (با پلاگین)، SOCKS، Hysteria و Hysteria2 (با obfs و port hopping)، TUIC، AnyTLS، SSH، WireGuard، AmneziaWG و OpenVPN
