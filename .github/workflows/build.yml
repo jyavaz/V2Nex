@@ -1,11 +1,11 @@
-# woxpn build pipeline, revision 3
+# V2Nex build pipeline, revision 3
 # Security: pinned action versions, signed + checksummed releases, R8 mapping kept as a build artifact.
 # The signing key is decrypted only right before the Gradle build, after all third-party cores are compiled.
 name: Build APK
 on:
   workflow_dispatch:
   push:
-    paths: [woxpn.zip, .github/workflows/build.yml]
+    paths: [V2Nex.zip, .github/workflows/build.yml]
 permissions:
   contents: write
 concurrency:
@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4.2.2
       - name: Unzip source
-        run: if [ -f woxpn.zip ]; then unzip -o woxpn.zip -x '.github/*'; fi
+        run: if [ -f V2Nex.zip ]; then unzip -o V2Nex.zip -x '.github/*'; fi
       - uses: actions/setup-java@v4.7.0
         with:
           distribution: temurin
@@ -144,11 +144,14 @@ jobs:
           for f in *.apk; do "$APKSIGNER" verify "$f" || { echo "::error::$f has an invalid signature"; exit 1; }; done
           CERT="$("$APKSIGNER" verify --print-certs app-universal-release.apk | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')"
           test -n "$CERT" || { echo "::error::could not read the signing certificate"; exit 1; }
+          # V2Nex-*.apk are the download names. The app-*-release.apk copies must stay:
+          # the updater in already-installed versions only looks for those names.
+          for f in app-*-release.apk; do abi="${f#app-}"; cp "$f" "V2Nex-${abi%-release.apk}.apk"; done
           sha256sum *.apk > SHA256SUMS
           openssl dgst -sha256 -sign "$RUNNER_TEMP/sign.pem" -out SHA256SUMS.sig SHA256SUMS
           openssl dgst -sha256 -verify "$RUNNER_TEMP/sign-pub.pem" -signature SHA256SUMS.sig SHA256SUMS
           {
-            echo "نسخه جدید woxpn"
+            echo "نسخه جدید V2Nex"
             echo
             echo "اثر انگشت گواهی امضا (SHA-256):"
             echo "\`$CERT\`"
@@ -172,7 +175,7 @@ jobs:
         run: |
           D=app/build/outputs/apk/release
           gh release create "v$((10 + GITHUB_RUN_NUMBER))" "$D"/*.apk "$D/SHA256SUMS" "$D/SHA256SUMS.sig" \
-            --title "woxpn 1.$((10 + GITHUB_RUN_NUMBER))" --notes-file "$RUNNER_TEMP/notes.md"
+            --title "V2Nex 1.$((10 + GITHUB_RUN_NUMBER))" --notes-file "$RUNNER_TEMP/notes.md"
       - name: Remove key material
         if: always()
         run: rm -f "$RUNNER_TEMP"/woxpn.p12 "$RUNNER_TEMP"/sign.pem
