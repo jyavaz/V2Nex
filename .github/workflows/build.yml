@@ -175,7 +175,7 @@ jobs:
         run: |
           D=app/build/outputs/apk/release
           gh release create "v$((10 + GITHUB_RUN_NUMBER))" "$D"/*.apk "$D/SHA256SUMS" "$D/SHA256SUMS.sig" \
-            --title "V2Nex 1.$((10 + GITHUB_RUN_NUMBER))" --notes-file "$RUNNER_TEMP/notes.md"
+            --title "V2Nex $(n=$((125 + (10 + GITHUB_RUN_NUMBER > 57 ? 10 + GITHUB_RUN_NUMBER - 57 : 0))); printf '%d.%02d' $((n / 100)) $((n % 100)))" --notes-file "$RUNNER_TEMP/notes.md"
       - name: Remove key material
         if: always()
         run: rm -f "$RUNNER_TEMP"/woxpn.p12 "$RUNNER_TEMP"/sign.pem
