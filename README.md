@@ -2,7 +2,7 @@
 
 کلاینت VPN برای اندروید؛ ساده، سریع و با پشتیبانی از پروتکل‌های رایج.
 
-> English: V2Nex is an Android VPN client that supports VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard and OpenVPN, with subscription support and in-app updates.
+> English: V2Nex is an Android VPN client that supports VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, OpenVPN and SSTP, with subscription support and in-app updates.
 
 ## درباره
 
@@ -14,10 +14,15 @@
 | **sing-box** | Hysteria، Hysteria2، TUIC، AnyTLS، SSH، OpenVPN و ... |
 | **WireGuard** | فایل‌ها و کانفیگ‌های WireGuard |
 | **AmneziaWG** | کانفیگ‌های AmneziaWG |
+| **Open SSTP Client** | SSTP |
 
 ## قابلیت‌ها
 
-- **پروتکل‌ها:** VLESS، VMess، Trojan، Shadowsocks (با پلاگین)، SOCKS، Hysteria و Hysteria2 (با obfs و port hopping)، TUIC، AnyTLS، SSH، WireGuard، AmneziaWG و OpenVPN
+- **پروتکل‌ها:** VLESS، VMess، Trojan، Shadowsocks (با پلاگین)، SOCKS، Hysteria و Hysteria2 (با obfs و port hopping)، TUIC، AnyTLS، SSH، WireGuard، AmneziaWG، OpenVPN و SSTP
+- **SSTP:** خواندن خودکار اسکریپت‌های ویندوزی (`.ps1`) از صفحه‌ی ساب، یا لینک `sstp://user:pass@host:443#name`
+- **دکمه‌ی اتصال کشویی:** برای وصل شدن بکش و برای قطع ضربه بزن؛ قرمز (قطع)، آبی (در حال اتصال)، سبز (وصل) همراه با ویبره
+- **پروکسی محلی:** SOCKS روی `127.0.0.1:10808` و HTTP روی `127.0.0.1:10809` (پیش‌فرض خاموش، بدون رمز)
+- **اسکن QR:** با دوربین یا از تصویر گالری
 - **ساب‌اسکریپشن:** دریافت خودکار کانفیگ‌ها، نمایش حجم و تاریخ انقضا (با هشدار قرمز وقتی حجم یا زمان رو به اتمام است)
 - **فرمت‌های ساب:** لینک ساده، base64، JSON پنل‌های مرزبان/پاسارگاد/ربکا (Xray)، Clash و Mihomo (YAML)، sing-box، SIP008 و فایل WireGuard/OpenVPN؛ هر پنلی (3x-ui، سنایی، انیکس، مرزبان، پاسارگاد، ربکا، مرزنشین، Remnawave، Hiddify و ...) پشتیبانی می‌شود
 - **منوی هر ساب:** پین، اتصال هوشمند، ویرایش نام و لینک، وب‌سایت پنل، خروجی QR لینک ساب، کپی کانفیگ‌ها، حذف کانفیگ‌های ناموفق و حذف
@@ -78,6 +83,12 @@
 
 ## نکته‌ها
 
+- SSTP با سرورهای SoftEther سازگار است و سازنده‌ی هسته‌ی آن سرورهای دیگر را رسماً پشتیبانی نمی‌کند.
+- روی SSTP، پروکسی محلی، «سایت‌های `.ir` بدون VPN» و جدا کردن برنامه‌ها اثر ندارند؛ پینگ آن فقط زمان اتصال TCP را نشان می‌دهد.
 - روی WireGuard گزینه‌ی «سایت‌های `.ir` بدون VPN» اثر ندارد.
 - کانفیگ‌های AmneziaWG (فایل `.conf` با کلیدهای Jc، S1، H1 و ...) با کتابخانه‌ی AmneziaWG اجرا می‌شوند؛ فایل‌هایی با کلید `Reserved` روی WireGuard ساده پشتیبانی نمی‌شوند.
 - فایل‌های OpenVPN باید گواهی‌ها را داخل خود فایل داشته باشند؛ فایلی که به گواهی جدا اشاره کند کار نمی‌کند.
+
+## کتابخانه‌ی SSTP
+
+پشتیبانی SSTP از [Open SSTP Client](https://github.com/kittoku/Open-SSTP-Client) (مجوز MIT) استفاده می‌کند. متن مجوز در `app/src/main/assets/open-sstp-client-LICENSE.txt` است.
